@@ -94,7 +94,9 @@ def enrich_story(story: Story, client: OllamaClientProtocol) -> EnrichedStory:
     tone = parsed.get("tone", DEFAULT_TONE)
     if tone not in VALID_TONES:
         if tone:
-            logger.warning("model returned unrecognized tone %r; defaulting to %r", tone, DEFAULT_TONE)
+            logger.warning(
+                "model returned unrecognized tone %r; defaulting to %r", tone, DEFAULT_TONE
+            )
         tone = DEFAULT_TONE
 
     books = []
@@ -131,7 +133,7 @@ def enrich_without_model(story: Story) -> EnrichedStory:
     """
     try:
         fact_check = check_headline(story.title)
-    except Exception:
+    except Exception:  # pylint: disable=broad-exception-caught
         logger.exception("fact-check lookup failed for %r; continuing without it", story.title)
         fact_check = None
 
@@ -159,7 +161,7 @@ def enrich_all(stories: list[Story], client: OllamaClientProtocol) -> list[Enric
     for story in stories:
         try:
             enriched.append(enrich_story(story, client))
-        except Exception:
+        except Exception:  # pylint: disable=broad-exception-caught
             logger.exception(
                 "enrichment failed for %r; keeping the story without a summary", story.title
             )

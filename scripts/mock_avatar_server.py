@@ -12,9 +12,13 @@ async submit/poll/download flow gets genuinely exercised.
 Run:
     .venv/bin/python scripts/mock_avatar_server.py
 Then in another shell, with NEWSHELPER_AVATAR_SERVICE_URL=http://localhost:8935:
-    .venv/bin/python -c "from pathlib import Path; from newshelper.avatar import render_talking_head; render_talking_head(Path('/tmp/some_narration.wav'), Path('/tmp/avatar_test.mp4'))"
+    .venv/bin/python -c "
+    from pathlib import Path
+    from newshelper.avatar import render_talking_head
+    render_talking_head(Path('/tmp/some_narration.wav'), Path('/tmp/avatar_test.mp4'))"
 """
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -73,8 +77,9 @@ def _render_job(job_id: str, image_bytes: bytes, audio_bytes: bytes) -> None:
 
 
 class Handler(BaseHTTPRequestHandler):
+    """Serves the job submit, poll and download endpoints."""
+
     def _json(self, payload: dict, code: int = 200) -> None:
-        import json
         body = json.dumps(payload).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -82,7 +87,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_POST(self):
+    def do_POST(self):  # pylint: disable=invalid-name
+        """POST /jobs: start a render and return its job id."""
         if self.path != "/jobs":
             self._json({"error": "not found"}, 404)
             return
@@ -94,7 +100,8 @@ class Handler(BaseHTTPRequestHandler):
         ).start()
         self._json({"job_id": job_id}, 202)
 
-    def do_GET(self):
+    def do_GET(self):  # pylint: disable=invalid-name
+        """GET /jobs/<id> for status, GET /videos/<id>.mp4 for the result."""
         if self.path.startswith("/jobs/"):
             job_id = self.path.removeprefix("/jobs/")
             job = JOBS.get(job_id)
@@ -102,7 +109,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": "unknown job"}, 404)
                 return
             if job["status"] == "done":
-                self._json({"status": "done", "video_url": f"http://localhost:{PORT}/videos/{job_id}.mp4"})
+                video_url = f"http://localhost:{PORT}/videos/{job_id}.mp4"
+                self._json({"status": "done", "video_url": video_url})
             else:
                 self._json(job)
             return
@@ -123,8 +131,8 @@ class Handler(BaseHTTPRequestHandler):
 
         self._json({"error": "not found"}, 404)
 
-    def log_message(self, fmt, *args):
-        print(f"[mock-avatar] {fmt % args}", file=sys.stderr)
+    def log_message(self, format, *args):  # pylint: disable=redefined-builtin
+        print(f"[mock-avatar] {format % args}", file=sys.stderr)
 
 
 if __name__ == "__main__":

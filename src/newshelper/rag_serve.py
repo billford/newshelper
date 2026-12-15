@@ -86,7 +86,7 @@ def make_handler(store: VectorStore, embed_client: EmbedClientProtocol, config: 
                 overview = bool(results)
                 if not overview:
                     results = retrieve(query, store, embed_client, config)
-            except Exception:
+            except Exception:  # pylint: disable=broad-exception-caught
                 logger.exception("retrieval failed for query %r", query)
                 self._reply(502, {"error": "retrieval failed"})
                 return
@@ -109,10 +109,10 @@ def make_handler(store: VectorStore, embed_client: EmbedClientProtocol, config: 
                 },
             )
 
-        def log_message(self, format_str: str, *args) -> None:
+        def log_message(self, format, *args) -> None:  # pylint: disable=redefined-builtin
             """Route BaseHTTPRequestHandler's default stderr logging
             through the standard logging module instead."""
-            logger.info("%s - " + format_str, self.address_string(), *args)
+            logger.info("%s - " + format, self.address_string(), *args)
 
     return Handler
 

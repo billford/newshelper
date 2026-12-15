@@ -45,7 +45,7 @@ def run() -> int:
 
     try:
         generate_all(enriched, Path(DIST_DIR) / "video")
-    except Exception:
+    except Exception:  # pylint: disable=broad-exception-caught
         logger.exception("video generation step failed; continuing without videos")
 
     output_dir = write_site(enriched)
@@ -58,7 +58,7 @@ def run() -> int:
             "rag ingestion: %d stories, %d current chunks, %d reference chunks",
             result.stories_indexed, result.current_chunks_written, result.reference_chunks_written,
         )
-    except Exception:
+    except Exception:  # pylint: disable=broad-exception-caught
         logger.exception("rag ingestion step failed; continuing without indexing this build")
 
     return 0

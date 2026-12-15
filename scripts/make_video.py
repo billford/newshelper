@@ -14,17 +14,20 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+# pylint: disable=wrong-import-position  # needs src/ on the path first
 from newshelper.enrich import enrich_all
 from newshelper.fetch import fetch_all
 from newshelper.ollama_client import OllamaClient
 from newshelper.rank import top_stories
 from newshelper.video import generate_all
+# pylint: enable=wrong-import-position
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 
 def main() -> int:
+    """Fetch, enrich and render today's stories. Returns an exit code."""
     candidates = fetch_all()
     stories = top_stories(candidates)
     enriched = enrich_all(stories, OllamaClient())

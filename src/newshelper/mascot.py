@@ -14,6 +14,7 @@ demuxer -- cheap because only 3 frames ever get rendered, no matter how
 long the clip is.
 """
 
+import subprocess
 import wave
 from pathlib import Path
 
@@ -109,8 +110,10 @@ def circular_mask(size: int) -> Image.Image:
     return mask
 
 
-def _write_concat_file(concat_path: Path, frame_paths: dict[str, Path], states: list[str], chunk_seconds: float) -> None:
-    with open(concat_path, "w") as f:
+def _write_concat_file(
+    concat_path: Path, frame_paths: dict[str, Path], states: list[str], chunk_seconds: float
+) -> None:
+    with open(concat_path, "w", encoding="utf-8") as f:
         for state in states:
             f.write(f"file '{frame_paths[state]}'\n")
             f.write(f"duration {chunk_seconds}\n")
@@ -152,13 +155,11 @@ def amplitude_states(wav_path: Path, chunk_seconds: float = 0.12) -> list[str]:
     rather than an absolute threshold so it adapts to each narration's
     volume instead of assuming a fixed loudness."""
     with wave.open(str(wav_path), "rb") as wav_file:
-        n_frames = wav_file.getnframes()
         frame_rate = wav_file.getframerate()
-        sample_width = wav_file.getsampwidth()
-        raw = wav_file.readframes(n_frames)
+        if wav_file.getsampwidth() != 2:
+            raise ValueError(f"expected 16-bit PCM, got sample width {wav_file.getsampwidth()}")
+        raw = wav_file.readframes(wav_file.getnframes())
 
-    if sample_width != 2:
-        raise ValueError(f"expected 16-bit PCM, got sample width {sample_width}")
     samples = np.frombuffer(raw, dtype=np.int16).astype(np.float64)
 
     chunk_frames = max(1, int(frame_rate * chunk_seconds))
@@ -190,8 +191,6 @@ def assemble_mouth_flap_video(
 ) -> Path:
     """Render the mascot with a mouth-flap animation timed to wav_path,
     muxed with that same audio as narration."""
-    import subprocess
-
     states = amplitude_states(wav_path, chunk_seconds)
     frames = build_mouth_states(mascot_path)
 

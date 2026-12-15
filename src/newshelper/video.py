@@ -17,12 +17,15 @@ import shutil
 import subprocess
 import tempfile
 import wave
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from newshelper import mascot
 from newshelper.config import (
+    AVATAR_IMAGE_PATH,
     KOKORO_MODEL_PATH,
     KOKORO_VOICE,
     KOKORO_VOICES_PATH,
@@ -30,7 +33,6 @@ from newshelper.config import (
     TONE_VOICE,
     VIDEO_FPS,
     VIDEO_HEIGHT,
-    VIDEO_MAX_SECONDS,
     VIDEO_WIDTH,
 )
 from newshelper.enrich import SUMMARY_UNAVAILABLE
@@ -136,30 +138,31 @@ def estimate_word_timings(script: str, total_duration: float) -> list[tuple[str,
     return timings
 
 
-_kokoro_instance = None
+_KOKORO_RELEASE = (
+    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
+)
 
 
+@lru_cache(maxsize=1)
 def _get_kokoro():
     """Lazily load Kokoro (a ~325MB model) once per process and reuse it
     across stories in the same build run."""
-    global _kokoro_instance
-    if _kokoro_instance is None:
-        from kokoro_onnx import Kokoro  # local import: heavy, optional dependency
+    # Local import: heavy, optional dependency.
+    from kokoro_onnx import Kokoro  # pylint: disable=import-outside-toplevel
 
-        model_path = Path(KOKORO_MODEL_PATH)
-        voices_path = Path(KOKORO_VOICES_PATH)
-        if not model_path.exists() or not voices_path.exists():
-            raise FileNotFoundError(
-                f"Kokoro model files not found at {model_path} / {voices_path}. "
-                "Download them first, e.g.:\n"
-                "  mkdir -p data/kokoro_voices\n"
-                "  curl -sL -o data/kokoro_voices/kokoro-v1.0.onnx "
-                "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx\n"
-                "  curl -sL -o data/kokoro_voices/voices-v1.0.bin "
-                "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"
-            )
-        _kokoro_instance = Kokoro(str(model_path), str(voices_path))
-    return _kokoro_instance
+    model_path = Path(KOKORO_MODEL_PATH)
+    voices_path = Path(KOKORO_VOICES_PATH)
+    if not model_path.exists() or not voices_path.exists():
+        raise FileNotFoundError(
+            f"Kokoro model files not found at {model_path} / {voices_path}. "
+            "Download them first, e.g.:\n"
+            "  mkdir -p data/kokoro_voices\n"
+            "  curl -sL -o data/kokoro_voices/kokoro-v1.0.onnx "
+            f"{_KOKORO_RELEASE}/kokoro-v1.0.onnx\n"
+            "  curl -sL -o data/kokoro_voices/voices-v1.0.bin "
+            f"{_KOKORO_RELEASE}/voices-v1.0.bin"
+        )
+    return Kokoro(str(model_path), str(voices_path))
 
 
 def narrate(text: str, out_wav: Path, voice: str = KOKORO_VOICE, speed: float = 1.0) -> Path:
@@ -179,7 +182,7 @@ def narrate(text: str, out_wav: Path, voice: str = KOKORO_VOICE, speed: float = 
         pcm = samples.astype(np.int16)
 
     out_wav.parent.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(out_wav), "wb") as wav_file:
+    with wave.Wave_write(str(out_wav)) as wav_file:
         wav_file.setnchannels(1)
         wav_file.setsampwidth(2)
         wav_file.setframerate(sample_rate)
@@ -193,7 +196,9 @@ def wav_duration_seconds(wav_path: Path) -> float:
         return wav_file.getnframes() / wav_file.getframerate()
 
 
-def _wrap(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
+def _wrap(
+    draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, max_width: int
+) -> list[str]:
     """Greedy word-wrap text to fit max_width pixels for the given font."""
     lines: list[str] = []
     for paragraph in text.split("\n"):
@@ -247,7 +252,9 @@ def _draw_masthead(draw: ImageDraw.ImageDraw, center_x: int, top: int, width: in
 HIGHLIGHT_FILL = (240, 214, 168)  # soft on-brand "highlighter" tone
 
 
-def _build_card_chrome(enriched: EnrichedStory) -> tuple[Image.Image, dict]:
+def _build_card_chrome(  # pylint: disable=too-many-locals
+    enriched: EnrichedStory,
+) -> tuple[Image.Image, dict]:
     """The card's static chrome (masthead, accent bar, footer rule, paper
     background) plus the text layout info needed to draw words onto it --
     split out from the actual word-drawing so render_caption_timeline can
@@ -273,7 +280,9 @@ def _build_card_chrome(enriched: EnrichedStory) -> tuple[Image.Image, dict]:
     )
 
     masthead_bottom = _draw_masthead(draw, center_x, 120, VIDEO_WIDTH - 2 * margin)
-    title_start_y = masthead_bottom + max(60, (VIDEO_HEIGHT - masthead_bottom - 200 - block_height) // 2)
+    title_start_y = masthead_bottom + max(
+        60, (VIDEO_HEIGHT - masthead_bottom - 200 - block_height) // 2
+    )
 
     draw.rectangle([margin, title_start_y - 30, margin + 120, title_start_y - 22], fill=ACCENT)
 
@@ -294,7 +303,7 @@ def _build_card_chrome(enriched: EnrichedStory) -> tuple[Image.Image, dict]:
     return img, layout
 
 
-def _word_positions(
+def _word_positions(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     draw: ImageDraw.ImageDraw, lines: list[str], font: ImageFont.FreeTypeFont,
     margin: int, start_y: int, line_height: int,
 ) -> tuple[list[dict], int]:
@@ -312,7 +321,9 @@ def _word_positions(
     return positions, y
 
 
-def render_card_frame(base_img: Image.Image, layout: dict, highlight_index: int | None = None) -> Image.Image:
+def render_card_frame(
+    base_img: Image.Image, layout: dict, highlight_index: int | None = None
+) -> Image.Image:
     """One frame: base_img's chrome plus title+summary text, with the word
     at highlight_index (if any) given a highlighter-style background --
     the karaoke effect, one word lit up at a time as it's narrated."""
@@ -360,15 +371,15 @@ def render_caption_timeline(enriched: EnrichedStory, wav_path: Path, work_dir: P
     """Render one card frame per narrated word (that word highlighted) and
     write an ffmpeg concat-demuxer file timed to each word's estimated
     duration. Returns the concat file's path."""
-    duration = wav_duration_seconds(wav_path)
-    script = build_narration_script(enriched)
-    timings = estimate_word_timings(script, duration)
+    timings = estimate_word_timings(
+        build_narration_script(enriched), wav_duration_seconds(wav_path)
+    )
 
     base_img, layout = _build_card_chrome(enriched)
 
     work_dir.mkdir(parents=True, exist_ok=True)
     concat_path = work_dir / "card_concat.txt"
-    with open(concat_path, "w") as f:
+    with open(concat_path, "w", encoding="utf-8") as f:
         last_frame_path = None
         for i, (_word, start, end) in enumerate(timings):
             frame = render_card_frame(base_img, layout, highlight_index=i)
@@ -390,8 +401,6 @@ def assemble_with_avatar_pip(
     inset" -- see mascot.py for why it's a mouth-flap and not a real
     lip-sync model. No Ken Burns zoom: static card frames only, the word
     highlighting is the motion now."""
-    from newshelper import mascot
-
     card_concat_path = render_caption_timeline(enriched, audio_wav, work_dir / "card_frames")
     avatar_concat_path, mask_path = mascot.write_pip_timeline(
         mascot_path, audio_wav, work_dir / "avatar_frames"
@@ -431,8 +440,6 @@ def assemble_with_avatar_pip(
 def make_story_video(enriched: EnrichedStory, work_dir: Path, out_mp4: Path) -> Path:
     """Full pipeline for one story: script -> narration -> captioned card
     frames + mascot PIP -> mp4."""
-    from newshelper.config import AVATAR_IMAGE_PATH
-
     script = build_narration_script(enriched)
     voice, speed = TONE_VOICE.get(enriched.tone, TONE_VOICE["neutral"])
     spoken_script = apply_pronunciation_overrides(script)
@@ -484,5 +491,5 @@ def generate_all(enriched_stories: list[EnrichedStory], output_dir: Path) -> Non
                 make_story_video(enriched, Path(tmp), out_path)
                 enriched.video_path = f"video/{filename}"
                 logger.info("generated video for %r", enriched.story.title)
-            except Exception:
+            except Exception:  # pylint: disable=broad-exception-caught
                 logger.exception("video generation failed for %r; skipping", enriched.story.title)
