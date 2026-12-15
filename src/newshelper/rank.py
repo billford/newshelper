@@ -10,6 +10,7 @@ from difflib import SequenceMatcher
 
 from newshelper.config import TITLE_SIMILARITY_THRESHOLD, TOP_STORY_COUNT
 from newshelper.models import HeadlineCandidate, Story
+from newshelper.puzzles import is_puzzle_hints
 from newshelper.satire import default_allowlist, is_satire_url
 
 
@@ -63,7 +64,9 @@ def top_stories(
     count: int = TOP_STORY_COUNT,
     satire_domains: frozenset[str] | None = None,
 ) -> list[Story]:
-    """Cluster candidates and return the `count` highest cross-feed-scored stories."""
-    stories = cluster_candidates(candidates, satire_domains=satire_domains)
+    """Cluster candidates and return the `count` highest cross-feed-scored
+    stories, leaving out daily puzzle-hint pages."""
+    news = [c for c in candidates if not is_puzzle_hints(c.title)]
+    stories = cluster_candidates(news, satire_domains=satire_domains)
     stories.sort(key=lambda story: story.score, reverse=True)
     return stories[:count]
