@@ -17,6 +17,7 @@ from newshelper.ollama_client import FakeOllamaClient
 
 
 def make_story() -> Story:
+    """A one-source story."""
     candidate = HeadlineCandidate(
         title="Fed raises interest rates",
         link="https://bbc.example/1",
@@ -47,7 +48,8 @@ def test_enrich_story_uses_summary_and_drops_unverified_books():
         )
     )
     fake_book = BookRecommendation(
-        title="The Alchemists", author="Neil Irwin", url="https://openlibrary.org/x", verified_via="Open Library"
+        title="The Alchemists", author="Neil Irwin", url="https://openlibrary.org/x",
+        verified_via="Open Library",
     )
     with patch("newshelper.enrich.verify_book_topic", return_value=fake_book):
         result = enrich_story(make_story(), client)
@@ -145,6 +147,7 @@ class ExplodingOllamaClient:
         self._error = error or RuntimeError("503 Server Error: Service Unavailable")
 
     def generate(self, prompt: str) -> str:
+        """Always fails."""
         del prompt
         raise self._error
 
@@ -157,6 +160,7 @@ class FlakyOllamaClient:
         self.calls = 0
 
     def generate(self, prompt: str) -> str:
+        """Fail once, then return the good response."""
         del prompt
         self.calls += 1
         if self.calls == 1:

@@ -21,14 +21,26 @@ def make_enriched(
     is_satire: bool = False,
     fact_check: FactCheckResult | None = None,
 ) -> EnrichedStory:
-    candidate = HeadlineCandidate(title=title, link="https://bbc.example/x", source="bbc", published="")
+    """An enriched story, with books and links if with_extras."""
+    candidate = HeadlineCandidate(
+        title=title, link="https://bbc.example/x", source="bbc", published=""
+    )
     story = Story(title=title, candidates=[candidate], is_satire=is_satire)
     books = (
-        [BookRecommendation(title="Some Book", author="An Author", url="https://openlibrary.org/x", verified_via="Open Library")]
+        [
+            BookRecommendation(
+                title="Some Book", author="An Author", url="https://openlibrary.org/x",
+                verified_via="Open Library",
+            )
+        ]
         if with_extras
         else []
     )
-    articles = [ArticleRecommendation(title="Related piece", url="https://bbc.example/y")] if with_extras else []
+    articles = (
+        [ArticleRecommendation(title="Related piece", url="https://bbc.example/y")]
+        if with_extras
+        else []
+    )
     sourced_from = (
         [ArticleRecommendation(title="bbc: " + title, url="https://bbc.example/x", kind="source")]
         if with_extras

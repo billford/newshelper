@@ -4,7 +4,12 @@ from unittest.mock import Mock, patch
 
 import requests
 
-from newshelper.books import bookshop_search_link, search_google_books, search_open_library, verify_book_topic
+from newshelper.books import (
+    bookshop_search_link,
+    search_google_books,
+    search_open_library,
+    verify_book_topic,
+)
 
 
 def _mock_response(json_data):

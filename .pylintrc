@@ -2,7 +2,13 @@
 ignore=dist,.venv
 
 [MESSAGES CONTROL]
-disable=too-few-public-methods
+# The second one would turn `assert x == []` into `assert not x`, which also
+# passes for None.
+disable=too-few-public-methods,use-implicit-booleaness-not-comparison
 
 [FORMAT]
 max-line-length=100
+
+[BASIC]
+# Private names (pylint's default) and tests, whose names say what they check.
+no-docstring-rgx=^(_|test_)

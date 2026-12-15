@@ -5,7 +5,10 @@ from newshelper.rank import cluster_candidates, similarity, top_stories
 
 
 def make_candidate(title: str, source: str) -> HeadlineCandidate:
-    return HeadlineCandidate(title=title, link=f"https://{source}.example/x", source=source, published="")
+    """A headline as it would arrive from the given feed."""
+    return HeadlineCandidate(
+        title=title, link=f"https://{source}.example/x", source=source, published=""
+    )
 
 
 def test_similarity_identical_titles_is_one():

@@ -5,17 +5,6 @@ from datetime import datetime, timezone
 
 import pytest
 
-from newshelper.rag_config import (
-    ChatConfig,
-    ChunkingConfig,
-    EmbeddingConfig,
-    PersonaConfig,
-    RagConfig,
-    RetentionConfig,
-    RetrievalConfig,
-    ServeConfig,
-    StoreConfig,
-)
 from newshelper.rag_embed import FakeEmbedClient
 from newshelper.rag_retrieve import (
     is_general_news_question,
@@ -24,24 +13,13 @@ from newshelper.rag_retrieve import (
     retrieve,
 )
 from newshelper.rag_store import Chunk, VectorStore
-
-
-def make_config(top_k: int = 8, current_weight: float = 0.7, window_days: int = 90) -> RagConfig:
-    return RagConfig(
-        chunking=ChunkingConfig(chunk_size_words=600, overlap_words=80),
-        retention=RetentionConfig(current_window_days=window_days),
-        retrieval=RetrievalConfig(top_k=top_k, current_weight=current_weight),
-        embedding=EmbeddingConfig(model="fake", host="http://fake", timeout_seconds=1),
-        chat=ChatConfig(model="fake", host="http://fake", timeout_seconds=1),
-        persona=PersonaConfig(cadence_days=7),
-        store=StoreConfig(path="unused"),
-        serve=ServeConfig(host="0.0.0.0", port=8901),
-    )
+from tests.helpers import FixedEmbed, make_config
 
 
 def make_chunk(
     chunk_id: str, vector, title: str, published_at: str = "2026-07-20", url: str | None = None
 ) -> Chunk:
+    """A chunk with everything but the interesting fields filled in."""
     return Chunk(
         chunk_id=chunk_id, doc_id=f"doc-{chunk_id}", text=f"text {chunk_id}", title=title,
         url=url or f"https://example.com/{chunk_id}", build_id="b1",
@@ -100,11 +78,7 @@ def test_retrieve_prefers_nearest_vector_in_current(tmp_path):
     )
     config = make_config(top_k=1, current_weight=1.0)
 
-    class FixedEmbed:
-        def embed(self, texts):
-            return [[1.0, 0.0, 0.0, 0.0] for _ in texts]
-
-    results = retrieve("a query", store, FixedEmbed(), config)
+    results = retrieve("a query", store, FixedEmbed([1.0, 0.0, 0.0, 0.0]), config)
     assert len(results) == 1
     assert results[0].title == "Near story"
 
@@ -115,11 +89,7 @@ def test_retrieve_splits_between_current_and_reference(tmp_path):
     store.add("reference", [make_chunk("r1", [1.0, 0.0], "A book", published_at="")])
     config = make_config(top_k=2, current_weight=0.5)
 
-    class FixedEmbed:
-        def embed(self, texts):
-            return [[1.0, 0.0] for _ in texts]
-
-    results = retrieve("a query", store, FixedEmbed(), config)
+    results = retrieve("a query", store, FixedEmbed([1.0, 0.0]), config)
     collections = {r.collection for r in results}
     assert collections == {"current", "reference"}
 
@@ -134,19 +104,14 @@ def test_retrieve_recency_reorders_similarly_close_matches(tmp_path):
     store.add(
         "current",
         [
-            make_chunk("stale_but_close", [0.8, 0.0], "Old but on-topic", published_at="2020-01-01"),
-            make_chunk("fresh_slightly_off", [0.75, 0.0], "Fresh and nearby", published_at="2026-07-25"),
+            make_chunk("stale_but_close", [0.8, 0.0], "Old but on-topic", "2020-01-01"),
+            make_chunk("fresh_slightly_off", [0.75, 0.0], "Fresh and nearby", "2026-07-25"),
         ],
     )
     config = make_config(top_k=1, current_weight=1.0, window_days=90)
 
-    class FixedEmbed:
-        def embed(self, texts):
-            return [[1.0, 0.0] for _ in texts]
-
-    results = retrieve(
-        "a query", store, FixedEmbed(), config, now=datetime(2026, 7, 25, tzinfo=timezone.utc)
-    )
+    now = datetime(2026, 7, 25, tzinfo=timezone.utc)
+    results = retrieve("a query", store, FixedEmbed([1.0, 0.0]), config, now=now)
     assert results[0].title == "Fresh and nearby"
 
 
@@ -155,11 +120,7 @@ def test_retrieve_returns_citation_fields(tmp_path):
     store.add("current", [make_chunk("c1", [1.0, 0.0], "A story", published_at="2026-07-20")])
     config = make_config(top_k=1, current_weight=1.0)
 
-    class FixedEmbed:
-        def embed(self, texts):
-            return [[1.0, 0.0] for _ in texts]
-
-    results = retrieve("query", store, FixedEmbed(), config)
+    results = retrieve("query", store, FixedEmbed([1.0, 0.0]), config)
     assert results[0].title == "A story"
     assert results[0].url == "https://example.com/c1"
     assert results[0].published_at == "2026-07-20"
@@ -182,11 +143,7 @@ def test_retrieve_deduplicates_the_same_story_reindexed_by_two_builds(tmp_path):
     )
     config = make_config(top_k=3, current_weight=1.0)
 
-    class FixedEmbed:
-        def embed(self, texts):
-            return [[1.0, 0.0] for _ in texts]
-
-    results = retrieve("query", store, FixedEmbed(), config)
+    results = retrieve("query", store, FixedEmbed([1.0, 0.0]), config)
     urls = [r.url for r in results]
     assert len(urls) == len(set(urls)), f"expected no duplicate urls, got {urls}"
     assert "https://example.com/story" in urls
@@ -208,14 +165,12 @@ def test_retrieve_backfills_from_overfetch_after_deduping(tmp_path):
     )
     config = make_config(top_k=3, current_weight=1.0)
 
-    class FixedEmbed:
-        def embed(self, texts):
-            return [[1.0, 0.0] for _ in texts]
-
-    results = retrieve("query", store, FixedEmbed(), config)
+    results = retrieve("query", store, FixedEmbed([1.0, 0.0]), config)
     urls = {r.url for r in results}
     assert len(results) == 3
-    assert urls == {"https://example.com/story", "https://example.com/two", "https://example.com/three"}
+    assert urls == {
+        "https://example.com/story", "https://example.com/two", "https://example.com/three"
+    }
 
 
 def test_retrieve_dedupes_across_current_and_reference(tmp_path):
@@ -229,11 +184,7 @@ def test_retrieve_dedupes_across_current_and_reference(tmp_path):
     )
     config = make_config(top_k=2, current_weight=0.5)
 
-    class FixedEmbed:
-        def embed(self, texts):
-            return [[1.0, 0.0] for _ in texts]
-
-    results = retrieve("query", store, FixedEmbed(), config)
+    results = retrieve("query", store, FixedEmbed([1.0, 0.0]), config)
     urls = [r.url for r in results]
     assert len(urls) == len(set(urls))
 
@@ -249,7 +200,8 @@ def test_general_news_questions_are_recognised(query):
 
 @pytest.mark.parametrize("query", [
     "", "hello", "what is the world", "news about Iran", "what happened with Nvidia",
-    "latest on the earthquake in China", "what was in the news yesterday", "stock market news today",
+    "latest on the earthquake in China", "what was in the news yesterday",
+    "stock market news today",
 ])
 def test_questions_with_a_subject_still_search(query):
     assert not is_general_news_question(query)
@@ -260,8 +212,10 @@ def test_latest_digest_is_the_last_build_in_its_own_order(tmp_path):
     assert latest_digest(store) == []
 
     def build(build_id, day, titles):
-        chunks = [make_chunk(f"{build_id}{t}", [1.0, 0.0], t, day, url=f"https://example.com/{t}") for t in titles]
-        for chunk in chunks:
+        for title in titles:
+            chunk = make_chunk(
+                f"{build_id}{title}", [1.0, 0.0], title, day, url=f"https://example.com/{title}"
+            )
             chunk.build_id = build_id
             store.add("current", [chunk])
 

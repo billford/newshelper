@@ -21,7 +21,7 @@ def _response(status_code: int, payload: dict | None = None) -> Mock:
 
 
 def make_client(**kwargs) -> OllamaClient:
-    # backoff 0 so the tests don't actually sleep
+    """A client with no backoff, so the tests don't actually sleep."""
     return OllamaClient(max_attempts=3, backoff_seconds=0, **kwargs)
 
 

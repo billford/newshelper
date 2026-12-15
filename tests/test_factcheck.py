@@ -18,7 +18,9 @@ def _mock_response(json_data):
     return mock
 
 
-def _claim(text, rating="False", publisher="Example Fact Checkers", url="https://factcheck.example/1"):
+def _claim(
+    text, rating="False", publisher="Example Fact Checkers", url="https://factcheck.example/1"
+):
     return {
         "text": text,
         "claimReview": [
@@ -62,7 +64,9 @@ def test_check_headline_ignores_loosely_related_claim_below_threshold():
     # treated as "about this story."
     payload = {"claims": [_claim("A celebrity chef's restaurant closed last year")]}
     with patch("newshelper.factcheck.requests.get", return_value=_mock_response(payload)):
-        result = check_headline("Senate passes new budget bill after weekend vote", api_key="fake-key")
+        result = check_headline(
+            "Senate passes new budget bill after weekend vote", api_key="fake-key"
+        )
     assert result is None
 
 
@@ -76,12 +80,20 @@ def test_check_headline_skips_claims_missing_a_rating_or_url():
 def test_check_headline_picks_the_most_similar_of_multiple_claims():
     payload = {
         "claims": [
-            _claim("A budget bill passed somewhere once", rating="Mostly False", url="https://factcheck.example/loose"),
-            _claim("Senate passes new budget bill after weekend vote", rating="False", url="https://factcheck.example/tight"),
+            _claim(
+                "A budget bill passed somewhere once",
+                rating="Mostly False", url="https://factcheck.example/loose",
+            ),
+            _claim(
+                "Senate passes new budget bill after weekend vote",
+                rating="False", url="https://factcheck.example/tight",
+            ),
         ]
     }
     with patch("newshelper.factcheck.requests.get", return_value=_mock_response(payload)):
-        result = check_headline("Senate passes new budget bill after weekend vote", api_key="fake-key")
+        result = check_headline(
+            "Senate passes new budget bill after weekend vote", api_key="fake-key"
+        )
     assert result is not None
     assert result.url == "https://factcheck.example/tight"
 

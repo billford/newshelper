@@ -20,6 +20,6 @@ jobs:
           python-version: "3.14"  # what the daily build runs on
       - run: uv sync --locked --extra dev
       - run: uv run --no-sync pytest -q
-      - run: uv run --no-sync pylint src/newshelper scripts/*.py
+      - run: uv run --no-sync pylint src/newshelper scripts/*.py tests
       - name: Check the chat proxy parses
         run: node --check scripts/lampoon-newshelper-rag-server.js

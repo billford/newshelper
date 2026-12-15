@@ -3,42 +3,36 @@ ThreadingHTTPServer on a random local port with a fake embed client and a
 temp vector store, per ADR-003's testing requirements."""
 
 import threading
+from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
+from unittest.mock import Mock
 
 import pytest
 import requests
 
-from newshelper.rag_config import (
-    ChatConfig,
-    ChunkingConfig,
-    EmbeddingConfig,
-    PersonaConfig,
-    RagConfig,
-    RetentionConfig,
-    RetrievalConfig,
-    ServeConfig,
-    StoreConfig,
-)
 from newshelper.rag_embed import FakeEmbedClient
 from newshelper.rag_serve import make_handler
 from newshelper.rag_store import Chunk, VectorStore
+from tests.helpers import make_config
 
 
-def make_config() -> RagConfig:
-    return RagConfig(
-        chunking=ChunkingConfig(chunk_size_words=600, overlap_words=80),
-        retention=RetentionConfig(current_window_days=90),
-        retrieval=RetrievalConfig(top_k=8, current_weight=0.7),
-        embedding=EmbeddingConfig(model="fake", host="http://fake", timeout_seconds=1),
-        chat=ChatConfig(model="fake", host="http://fake", timeout_seconds=1),
-        persona=PersonaConfig(cadence_days=7),
-        store=StoreConfig(path="unused"),
-        serve=ServeConfig(host="127.0.0.1", port=0),
+@contextmanager
+def _serving(store, embed_client):
+    """Run the service on a free local port and yield its base URL."""
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0), make_handler(store, embed_client, make_config())
     )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
 
 
-@pytest.fixture
-def running_server(tmp_path):
+@pytest.fixture(name="running_server")
+def _running_server(tmp_path):
     store = VectorStore(tmp_path / "store")
     store.add(
         "current",
@@ -50,18 +44,12 @@ def running_server(tmp_path):
             )
         ],
     )
-    embed_client = FakeEmbedClient(dimension=4)
-    config = make_config()
-    handler = make_handler(store, embed_client, config)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    port = server.server_address[1]
-    try:
-        yield f"http://127.0.0.1:{port}"
-    finally:
-        server.shutdown()
-        thread.join(timeout=5)
+    with _serving(store, FakeEmbedClient(dimension=4)) as url:
+        yield url
+
+
+def _ask(base_url, query):
+    return requests.post(f"{base_url}/retrieve", json={"query": query}, timeout=5)
 
 
 def test_get_root_returns_ok_status(running_server):
@@ -76,7 +64,7 @@ def test_get_unknown_path_is_404(running_server):
 
 
 def test_post_retrieve_returns_results(running_server):
-    response = requests.post(f"{running_server}/retrieve", json={"query": "transit funding"}, timeout=5)
+    response = _ask(running_server, "transit funding")
     assert response.status_code == 200
     body = response.json()
     assert len(body["results"]) == 1
@@ -86,7 +74,7 @@ def test_post_retrieve_returns_results(running_server):
 
 
 def test_post_retrieve_empty_query_returns_empty_results(running_server):
-    response = requests.post(f"{running_server}/retrieve", json={"query": ""}, timeout=5)
+    response = _ask(running_server, "")
     assert response.status_code == 200
     assert response.json() == {"overview": False, "results": []}
 
@@ -98,7 +86,7 @@ def test_post_retrieve_missing_query_key_returns_empty_results(running_server):
 
 
 def test_post_retrieve_non_string_query_is_bad_request(running_server):
-    response = requests.post(f"{running_server}/retrieve", json={"query": 123}, timeout=5)
+    response = _ask(running_server, 123)
     assert response.status_code == 400
 
 
@@ -118,31 +106,18 @@ def test_post_unknown_path_is_404(running_server):
 
 
 def test_post_retrieve_surfaces_embedding_failure_as_502(tmp_path):
-    class FailingEmbed:
-        def embed(self, texts):
-            raise RuntimeError("upstream embedding model unavailable")
-
-    store = VectorStore(tmp_path / "store")
-    config = make_config()
-    handler = make_handler(store, FailingEmbed(), config)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    port = server.server_address[1]
-    try:
-        response = requests.post(f"http://127.0.0.1:{port}/retrieve", json={"query": "x"}, timeout=5)
-        assert response.status_code == 502
-    finally:
-        server.shutdown()
-        thread.join(timeout=5)
+    failing = Mock()
+    failing.embed.side_effect = RuntimeError("upstream embedding model unavailable")
+    with _serving(VectorStore(tmp_path / "store"), failing) as url:
+        assert _ask(url, "x").status_code == 502
 
 
 def test_general_question_returns_the_newest_digest_as_an_overview(running_server):
-    body = requests.post(f"{running_server}/retrieve", json={"query": "latest news"}, timeout=5).json()
+    body = _ask(running_server, "latest news").json()
     assert body["overview"] is True
     assert [(r["title"], r["distance"]) for r in body["results"]] == [("Transit story", None)]
 
 
 def test_specific_question_is_not_an_overview(running_server):
-    body = requests.post(f"{running_server}/retrieve", json={"query": "transit funding"}, timeout=5).json()
+    body = _ask(running_server, "transit funding").json()
     assert body["overview"] is False

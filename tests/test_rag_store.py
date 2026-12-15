@@ -6,7 +6,10 @@ from datetime import datetime, timedelta, timezone
 from newshelper.rag_store import Chunk, VectorStore
 
 
-def make_chunk(chunk_id: str, vector: list[float], published_at: str = "2026-07-20", stale: bool = False) -> Chunk:
+def make_chunk(
+    chunk_id: str, vector: list[float], published_at: str = "2026-07-20", stale: bool = False
+) -> Chunk:
+    """A chunk with everything but the interesting fields filled in."""
     return Chunk(
         chunk_id=chunk_id,
         doc_id=f"doc-{chunk_id}",
