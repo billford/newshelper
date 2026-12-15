@@ -206,6 +206,17 @@ answer never actually drew from. Lowered to 4. Still a guess, not
 rigorously tuned — revisit as the store grows past its first few days
 (Phase 3).
 
+**General news questions and story age (2026-12-15)**: "What is in the
+news today?" has no subject, so similarity search matched headlines
+containing the word "Today" and returned week-old stories. `/retrieve` now
+recognises questions with no subject (`is_general_news_question`) and
+returns the newest build's stories with `overview: true`; the proxy lists
+those headlines verbatim without calling the model. For every other
+question the model is told each story's age in days, not its date, because
+it reported the digest's date as the date of the event. The proxy adds the
+dates to the sources list, and a note when the newest story used is two or
+more days old. Recency weighting for questions with a subject is unchanged.
+
 ## Action Items
 
 - [x] Phase 0 discovery against the real repo, all `[ASSUMED]` items
