@@ -49,6 +49,11 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
   .map((s) => s.trim())
   .filter(Boolean);
 const MAX_BODY_BYTES = Number(process.env.MAX_BODY_BYTES) || 32 * 1024;
+// The widget's key ships to every visitor, so it keeps nobody out. These
+// limits are what stop one person from tying up the GPU.
+const RATE_PER_IP = Number(process.env.RATE_PER_IP_PER_MIN) || 10;
+const RATE_TOTAL = Number(process.env.RATE_TOTAL_PER_MIN) || 60;
+const RATE_WINDOW_MS = 60 * 1000;
 
 if (!INBOUND_API_KEY) {
   console.warn('[server] INBOUND_API_KEY is not set — this endpoint has NO inbound auth.');
@@ -75,6 +80,34 @@ function isAuthorized(req) {
   if (!INBOUND_API_KEY) return true;
   const header = req.headers['authorization'] || '';
   return header === 'Bearer ' + INBOUND_API_KEY;
+}
+
+/**
+ * The visitor's address. Tailscale Funnel connects from localhost and appends
+ * the real client to X-Forwarded-For, so only the last entry can be trusted:
+ * anything before it came from the client.
+ */
+function clientIp(req) {
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',').pop().trim();
+  return forwarded || req.socket.remoteAddress || 'unknown';
+}
+
+let rateWindow = { start: 0, total: 0, perIp: new Map() };
+
+/** Counts this request. Returns seconds to wait if it is over a limit, else 0. */
+function rateLimited(req) {
+  const now = Date.now();
+  if (now - rateWindow.start >= RATE_WINDOW_MS) {
+    rateWindow = { start: now, total: 0, perIp: new Map() };
+  }
+  const ip = clientIp(req);
+  const used = rateWindow.perIp.get(ip) || 0;
+  if (used >= RATE_PER_IP || rateWindow.total >= RATE_TOTAL) {
+    return Math.ceil((rateWindow.start + RATE_WINDOW_MS - now) / 1000);
+  }
+  rateWindow.perIp.set(ip, used + 1);
+  rateWindow.total += 1;
+  return 0;
 }
 
 function jsonReply(res, status, content) {
@@ -376,6 +409,13 @@ const server = http.createServer((req, res) => {
     if (!isAuthorized(req)) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    const retryAfter = rateLimited(req);
+    if (retryAfter) {
+      console.log('[limits] request refused: over the rate limit');
+      res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': String(retryAfter) });
+      res.end(JSON.stringify({ error: 'too many requests, try again in a minute' }));
       return;
     }
 
