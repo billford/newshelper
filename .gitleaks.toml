@@ -1,0 +1,8 @@
+[extend]
+useDefault = true
+
+# The widget key is sent to every visitor's browser, so it is public by design.
+# A path rule, because gh-pages is squashed regularly and commit ids change.
+[[allowlists]]
+description = "Public chat widget config"
+paths = ['''^static/chat-widget/config\.js$''']
