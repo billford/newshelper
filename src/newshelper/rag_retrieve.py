@@ -8,6 +8,7 @@ article shouldn't outrank yesterday's on a similar topic, but never gets
 hard-excluded), and return chunks with citation metadata intact.
 """
 
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 
@@ -36,7 +37,46 @@ class RetrievedChunk:
     # re-ranking. Exposed so the chat proxy can tell "a story on this exact
     # subject exists but doesn't answer the question" apart from "nothing
     # on this at all" without asking the model to make that call.
-    distance: float
+    # None when the chunk wasn't found by similarity (see latest_digest).
+    distance: float | None
+
+
+# "What's in the news today?" has no subject to search for. Matched by
+# similarity it finds headlines containing the word "Today", however old
+# (2026-12-15: week-old Wordle hints). A question counts as general only if
+# every word is in one of these sets and at least one is a news word, so
+# anything naming a subject ("news about Iran") still gets a real search.
+_NEWS_WORDS = frozenset(
+    "news headline headlines story stories digest latest happening happened new update "
+    "updates".split()
+)
+_FILLER_WORDS = frozenset(
+    "a about all and any anything are around at big biggest can catch could current currently "
+    "daily day did do for from get give going hello hey hi i important in is it know main "
+    "makes making me most my newshelper now of on please recent right s show summarize "
+    "summary tell that the there these this today todays top up us was we were what whats "
+    "which world you your".split()
+)
+
+
+def is_general_news_question(query: str) -> bool:
+    """True for questions about the news as a whole, with no subject."""
+    words = re.findall(r"[a-z0-9]+", query.lower().replace("'", "").replace("\u2019", ""))
+    return any(w in _NEWS_WORDS for w in words) and all(
+        w in _NEWS_WORDS or w in _FILLER_WORDS for w in words
+    )
+
+
+def latest_digest(store: VectorStore) -> list[RetrievedChunk]:
+    """The newest build's stories, one entry per story, in digest order."""
+    rows = _dedupe_by_url(store.newest_build(CURRENT_TABLE), limit=20, seen=set())
+    return [
+        RetrievedChunk(
+            title=r["title"], url=r["url"], text=r["text"], collection=CURRENT_TABLE,
+            published_at=r["published_at"], distance=None,
+        )
+        for r in rows
+    ]
 
 
 def recency_weight(published_at: str, now: datetime, window_days: int) -> float:

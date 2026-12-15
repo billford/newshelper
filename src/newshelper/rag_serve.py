@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from newshelper.rag_config import RagConfig, load_config
 from newshelper.rag_embed import EmbedClientProtocol, OllamaEmbedClient
-from newshelper.rag_retrieve import retrieve
+from newshelper.rag_retrieve import is_general_news_question, latest_digest, retrieve
 from newshelper.rag_store import VectorStore
 
 logger = logging.getLogger(__name__)
@@ -55,7 +55,10 @@ def make_handler(store: VectorStore, embed_client: EmbedClientProtocol, config: 
                 self.end_headers()
 
         def do_POST(self) -> None:  # pylint: disable=invalid-name
-            """POST /retrieve {"query": str} -> {"results": [...]}."""
+            """POST /retrieve {"query": str} -> {"overview": bool, "results": [...]}.
+
+            overview means the question was about the news in general, and
+            results are the newest digest's stories rather than matches."""
             # Drain the body before responding regardless of path -- an
             # unread body on a rejected request can reset the client's
             # connection instead of delivering the 404 cleanly.
@@ -79,7 +82,10 @@ def make_handler(store: VectorStore, embed_client: EmbedClientProtocol, config: 
                 return
 
             try:
-                results = retrieve(query, store, embed_client, config)
+                results = latest_digest(store) if is_general_news_question(query) else []
+                overview = bool(results)
+                if not overview:
+                    results = retrieve(query, store, embed_client, config)
             except Exception:
                 logger.exception("retrieval failed for query %r", query)
                 self._reply(502, {"error": "retrieval failed"})
@@ -88,6 +94,7 @@ def make_handler(store: VectorStore, embed_client: EmbedClientProtocol, config: 
             self._reply(
                 200,
                 {
+                    "overview": overview,
                     "results": [
                         {
                             "title": r.title,

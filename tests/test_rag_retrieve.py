@@ -17,7 +17,12 @@ from newshelper.rag_config import (
     StoreConfig,
 )
 from newshelper.rag_embed import FakeEmbedClient
-from newshelper.rag_retrieve import recency_weight, retrieve
+from newshelper.rag_retrieve import (
+    is_general_news_question,
+    latest_digest,
+    recency_weight,
+    retrieve,
+)
 from newshelper.rag_store import Chunk, VectorStore
 
 
@@ -231,3 +236,39 @@ def test_retrieve_dedupes_across_current_and_reference(tmp_path):
     results = retrieve("query", store, FixedEmbed(), config)
     urls = [r.url for r in results]
     assert len(urls) == len(set(urls))
+
+
+@pytest.mark.parametrize("query", [
+    "What is in the news today?", "What's in the news today?", "latest news", "what’s happening",
+    "Top stories", "today's headlines", "Give me a summary of today's digest", "Any new stories?",
+    "what are the biggest stories right now",
+])
+def test_general_news_questions_are_recognised(query):
+    assert is_general_news_question(query)
+
+
+@pytest.mark.parametrize("query", [
+    "", "hello", "what is the world", "news about Iran", "what happened with Nvidia",
+    "latest on the earthquake in China", "what was in the news yesterday", "stock market news today",
+])
+def test_questions_with_a_subject_still_search(query):
+    assert not is_general_news_question(query)
+
+
+def test_latest_digest_is_the_last_build_in_its_own_order(tmp_path):
+    store = VectorStore(tmp_path / "store")
+    assert latest_digest(store) == []
+
+    def build(build_id, day, titles):
+        chunks = [make_chunk(f"{build_id}{t}", [1.0, 0.0], t, day, url=f"https://example.com/{t}") for t in titles]
+        for chunk in chunks:
+            chunk.build_id = build_id
+            store.add("current", [chunk])
+
+    build("old", "2026-12-08", ["Wordle Today"])
+    build("am", "2026-12-14", ["Morning"])
+    build("pm", "2026-12-14", ["First", "Second", "Third"])
+    store.mark_stale("current", datetime(2026, 12, 10, tzinfo=timezone.utc))
+    digest = latest_digest(store)
+    assert [c.title for c in digest] == ["First", "Second", "Third"]
+    assert {c.distance for c in digest} == {None}

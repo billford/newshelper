@@ -137,7 +137,9 @@ const retrievalHealth = {
 /**
  * Calls wanderlust's retrieval endpoint. Never throws.
  *
- * Returns { results, reachable }. `reachable: false` means we could not
+ * Returns { results, reachable, overview }. `overview: true` means the
+ * question was about the news in general and results are the newest
+ * digest's stories, in order. `reachable: false` means we could not
  * consult the index at all (connection refused, timeout, HTTP error) --
  * which is NOT the same as the index having nothing to say, and the caller
  * must not present it that way.
@@ -160,7 +162,11 @@ async function retrieve(query) {
     const data = await res.json();
     retrievalHealth.lastSuccess = new Date().toISOString();
     retrievalHealth.consecutiveFailures = 0;
-    return { results: Array.isArray(data.results) ? data.results : [], reachable: true };
+    return {
+      results: Array.isArray(data.results) ? data.results : [],
+      reachable: true,
+      overview: data.overview === true
+    };
   } catch (err) {
     noteRetrievalFailure(err.message);
     return { results: [], reachable: false };
@@ -213,10 +219,11 @@ async function probeRetrievalAtStartup() {
  * the prompt-injection guardrail ADR-003 requires: retrieved article text
  * is external content and can contain text that looks like instructions.
  */
-function buildContextMessage(results) {
+function buildContextMessage(results, now = new Date()) {
   if (results.length === 0) return null;
   const sources = results.map((r, i) =>
-    `<source id="${i + 1}" title="${r.title.replace(/"/g, "'")}" url="${r.url}">\n${r.text}\n</source>`
+    `<source id="${i + 1}" title="${r.title.replace(/"/g, "'")}" url="${r.url}"` +
+    `${r.published_at ? ` reported="${reportedAge(r, now)}"` : ''}>\n${r.text}\n</source>`
   ).join('\n\n');
   return {
     role: 'system',
@@ -229,7 +236,8 @@ function buildContextMessage(results) {
       'to it inline as [1], [2], etc. matching its id -- never restate or invent a URL. Do NOT ' +
       'write your own "Sources:" list, bibliography, or citation section at the end of your ' +
       'reply -- one is appended automatically after your answer, so writing your own would ' +
-      'duplicate it. Your reply should end after your last sentence of actual analysis, nothing ' +
+      'duplicate it. A source\'s reported attribute is how ' +
+      'long ago NewsHelper ran it. Write about sources from before today in the past tense. Your reply should end after your last sentence of actual analysis, nothing ' +
       'after it. If none of the sources directly answer the question, your entire reply must be ' +
       'exactly "I don\'t have information on that in today\'s digest." with nothing else added.\n\n' +
       sources
@@ -285,6 +293,45 @@ const RELATED_MAX_DISTANCE = Number(process.env.RELATED_MAX_DISTANCE) || 0.65;
 const RELATED_MAX_STORIES = 2;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+// The digest is built and read on US Eastern time. UTC would roll over to
+// tomorrow at 7pm and call the evening digest yesterday's.
+function localDate(now) {
+  return now.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+}
+
+/** Whole days between the story's digest and now; 0 for today. */
+function daysOld(r, now) {
+  return Math.max(0, Math.round((Date.parse(localDate(now)) - Date.parse(r.published_at)) / 86400000));
+}
+
+/**
+ * "today", "yesterday", "6 days ago". What the model is given instead of a
+ * date: handed "2026-12-09", it wrote that the event happened on December 9.
+ */
+function reportedAge(r, now) {
+  const days = daysOld(r, now);
+  return days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
+}
+
+/** "today", "Dec 8", or null when the source has no date. */
+function storyDay(r, now) {
+  if (r.published_at === localDate(now)) return 'today';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(r.published_at || '');
+  return m ? `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}` : null;
+}
+
+/**
+ * Answer to "what's in the news?": the newest digest's headlines, verbatim.
+ * Built in code for the same reason as relatedStoryReply below -- the list
+ * is already the answer, and the model could only get it wrong.
+ */
+function overviewReply(results, now = new Date()) {
+  const day = storyDay(results[0], now);
+  const heading = day === 'today' ? "Here's today's digest" : `Here's the latest digest${day ? ` (${day})` : ''}`;
+  return `${heading}:\n\n` + results.map((r, i) => `${i + 1}. ${r.title}`).join('\n') +
+    '\n\nName a story or topic from the list and I can tell you more.';
+}
+
 function relatedStoryReply(results, now = new Date()) {
   const related = results
     .filter((r) => r.collection === 'current' && typeof r.distance === 'number' &&
@@ -292,13 +339,10 @@ function relatedStoryReply(results, now = new Date()) {
     .slice(0, RELATED_MAX_STORIES);
   if (related.length === 0) return null;
 
-  const today = now.toISOString().slice(0, 10);
-  const when = (r) => {
-    if (r.published_at === today) return 'today';
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(r.published_at || '');
-    return m ? `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}` : null;
+  const describe = (r) => {
+    const day = storyDay(r, now);
+    return day ? `"${r.title}" (${day})` : `"${r.title}"`;
   };
-  const describe = (r) => (when(r) ? `"${r.title}" (${when(r)})` : `"${r.title}"`);
   const stories = related.map(describe).join(' and ');
   const noun = related.length === 1 ? 'a related story' : 'related stories';
   const pronoun = related.length === 1 ? 'it doesn\'t' : 'they don\'t';
@@ -336,8 +380,31 @@ function stripModelGeneratedSources(reply) {
  */
 function citationsFooter(results) {
   if (results.length === 0) return '';
-  const lines = results.map((r, i) => `[${i + 1}] ${r.title}`);
+  const now = new Date();
+  const lines = results.map((r, i) => {
+    const day = storyDay(r, now);
+    return `[${i + 1}] ${r.title}${day ? ` (${day})` : ''}`;
+  });
   return '\n\nSources:\n' + lines.join('\n');
+}
+
+/**
+ * A line saying how old the answer is, or '' when it uses a story from today or yesterday.
+ * Added in code because the model ignores the prompt's tense instruction: it
+ * told a reader the market "is experiencing a downturn" from a 12-day-old
+ * story (2026-12-15). Judged on the sources the reply cites, or on all of
+ * them when it cites none.
+ */
+function ageNote(reply, results, now = new Date()) {
+  const cited = results.filter((r, i) => reply.includes(`[${i + 1}]`));
+  const dated = (cited.length ? cited : results).filter((r) => r.published_at);
+  if (dated.length === 0) return '';
+  const newest = dated.reduce((a, b) => (b.published_at > a.published_at ? b : a));
+  if (!(daysOld(newest, now) >= 2)) return ''; // yesterday's digest is current until the 9am build
+  const day = storyDay(newest, now);
+  return dated.length === 1
+    ? `\n\nThis is from NewsHelper's ${day} digest, so it may be out of date.`
+    : `\n\nThe newest of these stories is from NewsHelper's ${day} digest, so this may be out of date.`;
 }
 
 async function callUpstream(messages) {
@@ -467,7 +534,7 @@ const server = http.createServer((req, res) => {
           return;
         }
 
-        const { results, reachable } = await retrieve(userText);
+        const { results, reachable, overview } = await retrieve(userText);
         if (!reachable) {
           // Say what is actually wrong. Falling through here would produce
           // "I don't have information on that right now", which a reader
@@ -482,6 +549,11 @@ const server = http.createServer((req, res) => {
           return;
         }
         console.log(`[rag] retrieved ${results.length} chunk(s) for query: ${userText.slice(0, 80)}`);
+
+        if (overview && results.length > 0) {
+          jsonReply(res, 200, overviewReply(results));
+          return;
+        }
 
         const upstreamMessages = guardrails.buildUpstreamMessages(clientMessages);
         const contextMessage = buildContextMessage(results);
@@ -512,7 +584,7 @@ const server = http.createServer((req, res) => {
         }
 
         const cleaned = stripModelGeneratedSources(text);
-        jsonReply(res, 200, cleaned + citationsFooter(results));
+        jsonReply(res, 200, cleaned + ageNote(cleaned, results) + citationsFooter(results));
       } catch (err) {
         console.error('[server] request error:', err && err.message);
         res.writeHead(502, { 'Content-Type': 'application/json' });

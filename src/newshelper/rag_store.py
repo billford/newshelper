@@ -114,6 +114,22 @@ class VectorStore:
             search = search.where("stale = false")
         return search.to_list()
 
+    def newest_build(self, collection: str) -> list[dict]:
+        """Every chunk of the most recent build, in the order it was
+        written (the digest's own ranking). Two builds a day share one
+        published_at, so the last row written picks between them. Returns
+        [] if the collection is missing or holds nothing dated."""
+        table = self._open_table(collection)
+        if table is None:
+            return []
+        columns = ["title", "url", "text", "build_id", "published_at"]
+        dates = table.search().select(["published_at"]).to_list()
+        newest = max((r["published_at"] for r in dates), default="")
+        if not newest:
+            return []
+        rows = table.search().where(f"published_at = '{newest}'").select(columns).to_list()
+        return [r for r in rows if r["build_id"] == rows[-1]["build_id"]]
+
     def mark_stale(self, collection: str, older_than: datetime) -> int:
         """Flag chunks in `collection` published before older_than as
         stale=true. Never deletes -- see ADR-003 Decision 5. Returns the

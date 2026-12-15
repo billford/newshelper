@@ -88,13 +88,13 @@ def test_post_retrieve_returns_results(running_server):
 def test_post_retrieve_empty_query_returns_empty_results(running_server):
     response = requests.post(f"{running_server}/retrieve", json={"query": ""}, timeout=5)
     assert response.status_code == 200
-    assert response.json() == {"results": []}
+    assert response.json() == {"overview": False, "results": []}
 
 
 def test_post_retrieve_missing_query_key_returns_empty_results(running_server):
     response = requests.post(f"{running_server}/retrieve", json={}, timeout=5)
     assert response.status_code == 200
-    assert response.json() == {"results": []}
+    assert response.json() == {"overview": False, "results": []}
 
 
 def test_post_retrieve_non_string_query_is_bad_request(running_server):
@@ -135,3 +135,14 @@ def test_post_retrieve_surfaces_embedding_failure_as_502(tmp_path):
     finally:
         server.shutdown()
         thread.join(timeout=5)
+
+
+def test_general_question_returns_the_newest_digest_as_an_overview(running_server):
+    body = requests.post(f"{running_server}/retrieve", json={"query": "latest news"}, timeout=5).json()
+    assert body["overview"] is True
+    assert [(r["title"], r["distance"]) for r in body["results"]] == [("Transit story", None)]
+
+
+def test_specific_question_is_not_an_overview(running_server):
+    body = requests.post(f"{running_server}/retrieve", json={"query": "transit funding"}, timeout=5).json()
+    assert body["overview"] is False
